@@ -9,7 +9,7 @@ Release and Staging Branch Support
 
 Custom Map Support - With the choice of adding the RustEdit DLL during install.
 
-Oxide Support (Release Branch Only)
+Oxide Support
 
 Carbon Support
 
@@ -26,19 +26,18 @@ Follow the listed prompts.
 YouTube Overview Video by SRTBull: https://www.youtube.com/watch?v=9tG0xH8LNn4  
 Codefling: https://codefling.com/tools/rust-server-installer-script  
 
-For assistance, please message me on Discord: lilciv#2944  
+For assistance, please message me on Discord: lilciv  
 
 Tested on Windows 10, Windows 11, and Windows Server 2019.  
 For Windows Server 2016, 2012R2 and Windows 8/8.1 support, you need to install cURL. (see https://curl.se/download.html)  
 Alternatively, you can use my Powershell edition for older operating systems found on this GitHub - this will work on all of the operating systems listed above.
 
-**FYI:** If you use any sort of Antivirus program that manages SSL certificates, you will need to disable it for this script to run properly. Kaspersky and Bitdefender seem to be two common ones causing issues.
+**FYI:** If you use any sort of Antivirus program that manages SSL certificates, you will likely need to disable the SSL scanning/decryption function of it for this script to run properly. Kaspersky and Bitdefender seem to be two common ones causing issues.  
 
 </br>
 
-**Note:** If you change your Server Identity name after running the script (the default is "RustServer") - you will need to adjust two lines in the WipeServer.bat file:  
-Line 17 (**cd /d server/identity**) - change the **identity** name to your new one.  
-Line 30 (**cd /d server/identity**) - change the **identity** name to your new one.
+**Note:** If you change your Server Identity name after running the script (the default is "RustServer") - you will need to adjust one line in the WipeServer.bat file:  
+Line 3 (**set "identity=RustServer"**) - change RustServer to your new identity name.  
 
 </br>
 
