@@ -28,13 +28,13 @@ Codefling: https://codefling.com/tools/rust-server-installer-script
 
 For assistance, please message me on Discord: lilciv  
 
-This script heavily depends on the use of cURL. The following OS versions are supported out of the box:
+This script heavily depends on the use of cURL. The following OS versions are supported out of the box:  
 
-Windows 10 (builds after 17063 - run winver to ensure you're up to date)
-Windows 11
-Windows Server 2019
-Windows Server 2022
-Windows Server 2025
+Windows 10 (builds after 17063 - run winver to ensure you're up to date)  
+Windows 11  
+Windows Server 2019  
+Windows Server 2022  
+Windows Server 2025  
 
 **FYI:** If you use any sort of Antivirus program that manages SSL certificates, you will likely need to disable the SSL scanning/decryption function of it for this script to run properly. Kaspersky and Bitdefender seem to be two common ones causing issues.  
 
