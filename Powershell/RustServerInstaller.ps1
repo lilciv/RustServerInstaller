@@ -1,359 +1,445 @@
-# Rust Server Installer (Powershell Edition) (v2.4.0) by lilciv#2944
+# Rust Server Installer (Powershell Edition) (v4.0.0) by lilciv
+
+$CurlOpts = @('-fSL', '--connect-timeout', '30', '--speed-limit', '1', '--speed-time', '60')
+$MaxAttempts = 3
+$SteamCMDURL = "https://client-update.steamstatic.com/installer/steamcmd.zip"
+$OxideReleaseURL = "https://github.com/OxideMod/Oxide.Rust/releases/latest/download/Oxide.Rust.zip"
+$OxideStagingURL = "https://downloads.oxidemod.com/artifacts/Oxide.Rust/staging/Oxide.Rust.zip"
+$CarbonReleaseURL = "https://github.com/CarbonCommunity/Carbon.Core/releases/download/production_build/Carbon.Windows.Release.zip"
+$CarbonStagingURL = "https://github.com/CarbonCommunity/Carbon/releases/download/staging_build/Carbon.Windows.Debug.zip"
+$RustEditURL = "https://github.com/k1lly0u/Oxide.Ext.RustEdit/raw/master/Oxide.Ext.RustEdit.dll"
+$DefaultMapURL = "https://www.dropbox.com/s/ig1ds1m3q5hnflj/proc_install_1.0.map?dl=1"
+
+$ProgressPreference = 'SilentlyContinue'
 
 #----------------------------------------------
+# Functions
+#----------------------------------------------
 
-#Title + Intro
-$host.UI.RawUI.WindowTitle = "Rust Server Installer - lilciv#2944"
+function Set-Title([string]$Title) {
+    $host.UI.RawUI.WindowTitle = $Title
+}
+
+function Show-Banner([string]$Text) {
+    Clear-Host
+    Write-Host $Text
+    Write-Host "------------------------------"
+}
+
+function Stop-Setup([string]$Reason) {
+    Set-Title "Setup Failed"
+    Write-Host ""
+    Write-Host "ERROR: $Reason"
+    Write-Host ""
+    Pause
+    exit 1
+}
+
+function Read-Value([string]$Prompt, [string]$Default) {
+    $Value = Read-Host $Prompt
+    Write-Host ""
+    if ([string]::IsNullOrEmpty($Value)) { return $Default }
+    return $Value
+}
+
+function Read-Number([string]$Prompt, [string]$Default) {
+    while ($true) {
+        $Value = Read-Value $Prompt $Default
+        if ($Value -match '^[0-9]+$') { return $Value }
+        Write-Host "Please enter numbers only."
+    }
+}
+
+function Read-YesNo([string]$Prompt) {
+    do {
+        $Answer = Read-Host "$Prompt [Y/N]"
+    } until ($Answer -match '^[YN]')
+    return ($Answer -match '^Y')
+}
+
+function Read-Menu([string]$Prompt) {
+    $Answer = Read-Host $Prompt
+    Clear-Host
+    if ([string]::IsNullOrEmpty($Answer)) { return "" }
+    return $Answer.Substring(0, 1)
+}
+
+function Enter-Folder([string]$Path) {
+    try {
+        if (!(Test-Path -LiteralPath $Path -PathType Container)) {
+            New-Item -Path $Path -ItemType Directory -ErrorAction Stop | Out-Null
+        }
+        Set-Location -LiteralPath $Path -ErrorAction Stop
+        return $true
+    }
+    catch {
+        Write-Host "Could not create or open `"$Path`". Please check the path and try again."
+        Write-Host ""
+        return $false
+    }
+}
+
+function Get-NextAttempt([string]$Message, [int]$Attempt) {
+    Write-Host ""
+    Write-Host "$Message Attempt $Attempt of $MaxAttempts."
+    if ($Attempt -ge $MaxAttempts) {
+        if (!(Read-YesNo "Do you want to try again?")) { return 0 }
+        $Attempt = 0
+    }
+    Write-Host "Trying again in 5 seconds..."
+    Start-Sleep -Seconds 5
+    return ($Attempt + 1)
+}
+
+function Get-Download([string]$Name, [string]$URL, [string]$OutFile, [switch]$Unzip) {
+    $Attempt = 1
+    while ($Attempt -gt 0) {
+        if (Test-Path -LiteralPath $OutFile) { Remove-Item -LiteralPath $OutFile -Force }
+        try {
+            curl.exe @CurlOpts $URL --output $OutFile
+            if (($LASTEXITCODE -eq 0) -and (Test-Path -LiteralPath $OutFile)) {
+                if ($Unzip) {
+                    Expand-Archive -LiteralPath $OutFile -DestinationPath ./ -Force -ErrorAction Stop
+                    Remove-Item -LiteralPath $OutFile -Force
+                }
+                return $true
+            }
+        }
+        catch {
+            Write-Host $_.Exception.Message
+        }
+        if (Test-Path -LiteralPath $OutFile) { Remove-Item -LiteralPath $OutFile -Force }
+        $Attempt = Get-NextAttempt "$Name download or install failed." $Attempt
+    }
+    return $false
+}
+
+function Save-File([string]$Path, [string[]]$Content) {
+    try {
+        Set-Content -LiteralPath $Path -Value (($Content -join "`n") -split "`r?`n") -Encoding Oem -ErrorAction Stop
+    }
+    catch {
+        Stop-Setup "$(Split-Path $Path -Leaf) could not be created. Check that you have permission to write to $ForceInstall"
+    }
+}
+
+#----------------------------------------------
+# Intro
+#----------------------------------------------
+
+Set-Title "Rust Server Installer - lilciv"
 Write-Host "This script will install a Rust Server on your computer."
-Write-Host "`n"
+Write-Host ""
 Pause
 Clear-Host
 
-#----------------------------------------------
-
-# SteamCMD Installation
-function SteamCMD {
-    $host.UI.RawUI.WindowTitle = "Installing SteamCMD..."
-    Write-host "Enter the location you want SteamCMD installed (Default: C:\SteamCMD)"
-    Write-Host "`n"
-    $SteamCMD = Read-Host "Location"
-    if ($SteamCMD -eq [string]::empty) {
-        $SteamCMD = "C:\SteamCMD"
-    }
-
-    if (!(Test-Path $SteamCMD)) {
-        New-Item $SteamCMD -ItemType Directory
-        Write-Host "SteamCMD Folder Created"
-    }
-    Set-Location "$SteamCMD"
-    Write-Host "`n"
-    Invoke-WebRequest https://steamcdn-a.akamaihd.net/client/installer/steamcmd.zip -OutFile 'SteamCMD.zip'
-    Expand-Archive -Force SteamCMD.zip ./
-    Remove-Item SteamCMD.zip
-    Clear-Host
-    Write-Host "SteamCMD installed!"
-    Write-Host "`n"
-    BranchChoice
+if ($PSVersionTable.PSVersion.Major -lt 5) {
+    Stop-Setup "This script needs PowerShell 5 or newer. Please use the edition for older operating systems instead."
+}
+if (!(Get-Command curl.exe -ErrorAction SilentlyContinue)) {
+    Stop-Setup "curl was not found. This script needs Windows 10 (1803) or newer."
 }
 
 #----------------------------------------------
+# SteamCMD
+#----------------------------------------------
 
-# Branch Choice
-function BranchChoice {
-    $host.UI.RawUI.WindowTitle = "Setting Up Your Server"
-    Write-Host "Note: There is no direct Oxide support for the Staging Branch. You will have to manually install it."
+Set-Title "Installing SteamCMD..."
+do {
+    Write-Host "Enter the location you want SteamCMD installed (Default: C:\SteamCMD)"
+    Write-Host ""
+    $SteamCMD = (Read-Value "Location" "C:\SteamCMD").Replace('"', '')
+} until (Enter-Folder $SteamCMD)
 
-    do {
-        Write-Host "`nPick Your Server Branch"
-        Write-Host "`t1. Main Branch"
-        Write-Host "`t2. Staging Branch"
-        
-        $Choice = Read-Host "`nEnter 1 or 2"
-        } until (($Choice -eq '1') -or ($Choice -eq '2'))
-        switch ($Choice) {
-        '1'{
-                MainBranch
-        }
-        '2'{
-                StagingBranch
-        }
-    }
+if (!(Get-Download "SteamCMD" $SteamCMDURL "SteamCMD.zip" -Unzip)) {
+    Stop-Setup "SteamCMD could not be installed, so setup cannot continue."
+}
+Show-Banner "SteamCMD installed!"
+
+#----------------------------------------------
+# Server Branch
+#----------------------------------------------
+
+Set-Title "Setting Up Your Server"
+$Choice = ""
+while ($Choice -notin '1', '2') {
+    Write-Host ""
+    Write-Host "Pick Your Server Branch"
+    Write-Host ""
+    Write-Host "1: Main Branch Server"
+    Write-Host "2: Staging Branch Server"
+    Write-Host ""
+    $Choice = Read-Menu "Enter 1 or 2"
+    if ($Choice -notin '1', '2') { Write-Host "Please Enter 1 or 2." }
+}
+
+if ($Choice -eq '1') {
+    $Branch = "release"
+    $RustName = "Rust"
+    $AppUpdate = @('258550')
+    $DefaultDir = "C:\RustServer"
+}
+else {
+    $Branch = "staging"
+    $RustName = "Rust Staging"
+    $AppUpdate = @('258550', '-beta', 'staging')
+    $DefaultDir = "C:\RustStagingServer"
 }
 
 #----------------------------------------------
+# Rust Server Install
+#----------------------------------------------
 
-# Rust Main Branch
-function MainBranch {
-    Clear-Host
+do {
     Write-Host "WARNING: Be sure there is not an existing Rust Server installation in this directory."
     Write-Host "The folder should either be empty or non-existent."
-    Write-Host "`n"
-    Write-Host "Enter the location you want the Rust Server installed (Default: C:\RustServer)"
-    $ForceInstall = Read-Host "Location"
-    if ($ForceInstall -eq [string]::empty) {
-        $ForceInstall = "C:\RustServer"
+    Write-Host ""
+    Write-Host "Enter the location you want the $RustName Server installed (Default: $DefaultDir)"
+    Write-Host ""
+    $ForceInstall = (Read-Value "Location" $DefaultDir).Replace('"', '')
+} until (Enter-Folder $ForceInstall)
+
+Set-Title "Installing $RustName Server..."
+$Manifest = "$ForceInstall\steamapps\appmanifest_258550.acf"
+$Attempt = 1
+while ($true) {
+    & "$SteamCMD\steamcmd.exe" +force_install_dir $ForceInstall +login anonymous +app_update @AppUpdate +quit
+    $SteamExit = $LASTEXITCODE
+    if (Test-Path -LiteralPath "$ForceInstall\RustDedicated.exe") {
+        if ($SteamExit -eq 0) { break }
+        # Check if Steam reports the server as fully installed
+        if ((Test-Path -LiteralPath $Manifest) -and (Select-String -LiteralPath $Manifest -Pattern '"StateFlags"\s+"4"' -Quiet)) { break }
     }
-    
-    if (!(Test-Path $ForceInstall)) {
-        New-Item $ForceInstall -ItemType Directory
-        Write-Host "Rust Server Folder Created"
+    $Attempt = Get-NextAttempt "$RustName Server download failed. Check your internet connection and free disk space." $Attempt
+    if ($Attempt -eq 0) {
+        Stop-Setup "$RustName Server could not be installed, so setup cannot continue."
     }
-    $host.UI.RawUI.WindowTitle = "Installing Rust Server..."
-    Set-Location "$SteamCMD"
-    .\steamcmd.exe +force_install_dir $ForceInstall +login anonymous +app_update 258550 +quit
-    Set-Location "$ForceInstall"
-    $UpdateServer = "UpdateServer.bat"
-    New-Item $ForceInstall\$UpdateServer
-# Creating Update File (Main Branch)
-$UpdateMain = @"
+}
+Show-Banner "$RustName Server Installed!"
+
+#----------------------------------------------
+# Framework Choice
+#----------------------------------------------
+
+Set-Title "Setting Up Your Server"
+$Choice = ""
+while ($Choice -notin '1', '2', '3') {
+    Write-Host "1: Oxide"
+    Write-Host "2: Carbon"
+    Write-Host "3: Vanilla (No Mods)"
+    Write-Host ""
+    $Choice = Read-Menu "Would you like to install Oxide or Carbon?"
+    if ($Choice -notin '1', '2', '3') {
+        Write-Host "Please Enter 1, 2, or 3."
+        Write-Host ""
+    }
+}
+
+$ModName = ""
+$ModURL = ""
+if ($Choice -eq '1') {
+    $ModName = "Oxide"
+    $ModURL = if ($Branch -eq "staging") { $OxideStagingURL } else { $OxideReleaseURL }
+}
+elseif ($Choice -eq '2') {
+    $ModName = "Carbon"
+    $ModURL = if ($Branch -eq "staging") { $CarbonStagingURL } else { $CarbonReleaseURL }
+}
+
+#----------------------------------------------
+# UpdateServer.bat
+#----------------------------------------------
+
+$UpdateServer = @()
+$UpdateServer += @"
 @echo off
-REM UpdateServer.bat by lilciv#2944
+REM UpdateServer.bat by lilciv
 mode 110,20
 color 02
 title Updating Server...
-"$SteamCMD"\steamcmd.exe +force_install_dir "$ForceInstall" +login anonymous +app_update 258550 +quit
+cd /d "$ForceInstall"
+set "attempt=0"
+:rustupdate
+set /a attempt+=1
+"$SteamCMD\steamcmd.exe" +force_install_dir "$ForceInstall" +login anonymous +app_update $AppUpdate +quit
+if "%errorlevel%"=="0" goto rustupdated
 echo.
-echo Rust Updated!
+echo $RustName update failed. Make sure your server is stopped. Attempt %attempt% of $MaxAttempts.
+if %attempt% LSS $MaxAttempts goto rustwait
+choice /c yn /m "Do you want to try again?: "
+if errorlevel 2 goto rustskipped
+set "attempt=0"
+:rustwait
+echo Trying again in 5 seconds...
+timeout /t 5 /nobreak >nul
+goto rustupdate
+:rustskipped
+echo.
+echo WARNING: $RustName was NOT updated.
+goto rustdone
+:rustupdated
+echo.
+echo $RustName Updated!
+:rustdone
+"@
+
+if ($ModName) {
+    if (!(($ModName -eq "Carbon") -and ($Branch -eq "staging"))) {
+        $UpdateServer += "pause"
+    }
+    if ($ModName -eq "Carbon") {
+        $UpdateServer += @"
+echo.
+choice /c yn /m "Do you want to update Carbon now?: "
+if errorlevel 2 goto moddone
+"@
+    }
+    $UpdateServer += @"
+set "attempt=0"
+:modupdate
+set /a attempt+=1
+curl $CurlOpts "$ModURL" --output ${ModName}Mod.zip
+if not "%errorlevel%"=="0" goto modfailed
+powershell -command "Expand-Archive -Force -ErrorAction Stop ${ModName}Mod.zip ./"
+if not "%errorlevel%"=="0" goto modfailed
+del ${ModName}Mod.zip
+echo.
+echo $ModName Updated!
+goto moddone
+:modfailed
+if exist ${ModName}Mod.zip del ${ModName}Mod.zip
+echo.
+echo $ModName update failed. Make sure your server is stopped. Attempt %attempt% of $MaxAttempts.
+if %attempt% LSS $MaxAttempts goto modwait
+choice /c yn /m "Do you want to try again?: "
+if errorlevel 2 goto modskipped
+set "attempt=0"
+:modwait
+echo Trying again in 5 seconds...
+timeout /t 5 /nobreak >nul
+goto modupdate
+:modskipped
+echo.
+echo WARNING: $ModName was NOT updated.
+:moddone
+"@
+}
+
+$UpdateServer += @"
 echo.
 choice /c yn /m "Do you want to run your server now?: "
-IF ERRORLEVEL 2 exit
-IF ERRORLEVEL 1 goto serverstart
-:serverstart
+if errorlevel 2 exit
 mode 120,30
 title %comspec%
 StartServer.bat
 "@
 
-    Set-Content $UpdateServer $UpdateMain
-    Clear-Host
-    Write-Host "Rust Server Installed!"
-    Write-Host "`n"
-    OxideChoice
+Save-File "$ForceInstall\UpdateServer.bat" $UpdateServer
+
+#----------------------------------------------
+# Framework Install
+#----------------------------------------------
+
+if ($ModName) {
+    Set-Title "Installing $ModName..."
+    if (Get-Download $ModName $ModURL "${ModName}Mod.zip" -Unzip) {
+        Show-Banner "$ModName installed!"
+        Write-Host ""
+    }
+    else {
+        Show-Banner "WARNING: $ModName was NOT installed."
+        Write-Host "Setup will continue without it. Run UpdateServer.bat later to try installing it again."
+        Write-Host ""
+        Pause
+        Clear-Host
+    }
 }
 
 #----------------------------------------------
-
-# Rust Staging Branch
-function StagingBranch {
-    Clear-Host
-    Write-Host "WARNING: Be sure there is not an existing Rust Server installation in this directory."
-    Write-Host "The folder should either be empty or non-existent."
-    Write-Host "`n"
-    Write-Host "Enter the location you want the Rust Staging Branch Server installed (Default: C:\RustStagingServer)"
-    $ForceInstall = Read-Host "Location"
-    if ($ForceInstall -eq [string]::empty) {
-        $ForceInstall = "C:\RustStagingServer"
-    }
-    
-    if (!(Test-Path $ForceInstall)) {
-        New-Item $ForceInstall -ItemType Directory
-        Write-Host "Rust Staging Server Folder Created"
-    }
-    $host.UI.RawUI.WindowTitle = "Installing Rust Staging Server..."
-    Set-Location "$SteamCMD"
-    .\steamcmd.exe +force_install_dir $ForceInstall +login anonymous +app_update 258550 -beta staging +quit
-    Set-Location "$ForceInstall"
-    $UpdateServer = "UpdateServer.bat"
-    # Creating Update File (Staging Branch)
-$UpdateStaging = @"
-@echo off
-REM UpdateServer.bat by lilciv#2944
-mode 110,20
-color 02
-title Updating Server...
-"$SteamCMD"\steamcmd.exe +force_install_dir "$ForceInstall" +login anonymous +app_update 258550 -beta staging +quit
-echo.
-echo Rust Staging Updated!
-echo.
-choice /c yn /m "Do you want to run your server now?: "
-IF ERRORLEVEL 2 exit
-IF ERRORLEVEL 1 goto serverstart
-:serverstart
-mode 120,30
-title %comspec%
-StartServer.bat
-"@
-
-    Set-Content $UpdateServer $UpdateStaging
-    Clear-Host
-    Write-Host "Rust Staging Server Installed!"
-    MapChoice
-}
-
+# Map Type + RustEdit
 #----------------------------------------------
 
-# Oxide Choice
-function OxideChoice {
-    $host.UI.RawUI.WindowTitle = "Setting Up Your Server"
-    do {
-        Write-Host "`nWould you like to install Oxide?"
-        Write-Host "`tY = Yes"
-        Write-Host "`tN = No"
-        
-        $Choice = Read-Host "`nEnter Y or N"
-        } until (($Choice -eq 'Y') -or ($Choice -eq 'N'))
-        switch ($Choice) {
-        'Y'{
-                OxideInstall
+Set-Title "Setting Up Your Server"
+$CustomMap = Read-YesNo "Are you using a custom map file? (For normal/first time installs, you likely aren't)"
+Clear-Host
+
+if ($CustomMap) {
+    $WipeNote = "Be sure to check your custom map link in your startup batch file!"
+    if (Read-YesNo "Do you want to install the RustEdit DLL? (You usually need this for custom maps)") {
+        Set-Title "Installing RustEdit DLL..."
+        if (Get-Download "RustEdit DLL" $RustEditURL "$ForceInstall\RustDedicated_Data\Managed\Oxide.Ext.RustEdit.dll") {
+            Show-Banner "RustEdit DLL installed!"
         }
-        'N'{
-                MapChoice
+        else {
+            Show-Banner "WARNING: The RustEdit DLL was NOT installed."
+            Write-Host "Setup will continue without it, but your custom map may not work properly until it is added."
+            Write-Host ""
+            Pause
+            Clear-Host
         }
     }
+    Write-Host ""
+    Set-Title "Creating Your Startup File (Custom Map)..."
+}
+else {
+    $WipeNote = "Be sure to change your map seed in your startup batch file!"
+    Set-Title "Creating Your Startup File..."
 }
 
 #----------------------------------------------
-
-# Oxide Install
-function OxideInstall {
-    $host.UI.RawUI.WindowTitle = "Installing Oxide..."
-    Set-Location $ForceInstall
-    Invoke-WebRequest https://umod.org/games/rust/download -OutFile 'OxideMod.zip'
-    Expand-Archive -Force OxideMod.zip ./
-    Remove-Item OxideMod.zip
-    # Creating Update File (Oxide)
-$UpdateMainOxide = @"
-@echo off
-REM UpdateServer.bat by lilciv#2944
-mode 110,20
-color 02
-title Updating Server...
-"$SteamCMD"\steamcmd.exe +force_install_dir "$ForceInstall" +login anonymous +app_update 258550 +quit
-echo.
-echo Rust Updated!
-pause
-curl -SL -A "Mozilla/5.0" "https://umod.org/games/rust/download" --output "$ForceInstall"\OxideMod.zip
-cd /d $ForceInstall
-powershell -command "Expand-Archive -Force OxideMod.zip ./"
-del OxideMod.zip
-echo.
-echo Oxide Updated!
-echo.
-choice /c yn /m "Do you want to run your server now?: "
-IF ERRORLEVEL 2 exit
-IF ERRORLEVEL 1 goto serverstart
-:serverstart
-mode 120,30
-title %comspec%
-StartServer.bat
-"@
-    Set-Content $UpdateServer $UpdateMainOxide
-    Clear-Host
-    Write-Host "Oxide installed!"
-    Write-Host "`n"
-    MapChoice
-}
-
+# Startup Parameters
 #----------------------------------------------
 
-# Map Choice
-function MapChoice {
-    $host.UI.RawUI.WindowTitle = "Setting Up Your Server"
-    do {
-        Write-Host "`nWhich kind of map are you using?"
-        Write-Host "`t1. Procedural Map"
-        Write-Host "`t2. Custom Map"
-        
-        $Choice = Read-Host "`nEnter 1 or 2"
-        } until (($Choice -eq '1') -or ($Choice -eq '2'))
-        switch ($Choice) {
-        '1'{
-                StartProc
-        }
-        '2'{
-                RustEditChoice
-        }
-    }
-}
-
-#----------------------------------------------
-
-# RustEdit Choice
-function RustEditChoice {
-    Clear-Host
-    do {
-        Write-Host "`nWould you like to install the RustEdit DLL?"
-        Write-Host "nYou usually need this for custom maps."
-        Write-Host "`tY = Yes"
-        Write-Host "`tN = No"
-        
-        $Choice = Read-Host "`nEnter Y or N"
-        } until (($Choice -eq 'Y') -or ($Choice -eq 'N'))
-        switch ($Choice) {
-        'Y'{
-                RustEditInstall
-        }
-        'N'{
-                StartCustom
-        }
-    }
-}
-
-#----------------------------------------------
-
-# RustEdit Install
-function RustEditInstall {
-    $host.UI.RawUI.WindowTitle = "Setting Up Your Server"
-    Set-Location $ForceInstall\RustDedicated_Data\Managed\
-    Invoke-WebRequest https://github.com/k1lly0u/Oxide.Ext.RustEdit/raw/master/Oxide.Ext.RustEdit.dll -OutFile 'Oxide.Ext.RustEdit.dll'
-    Clear-Host
-    Write-Host "RustEdit DLL installed!"
-    StartCustom
-}
-
-#----------------------------------------------
-
-# Start Procedural
-function StartProc {
-    Clear-Host
-    $host.UI.RawUI.WindowTitle = "Creating Your Startup File..."
-    Set-Location "$ForceInstall"
-    $ServerPort = Read-Host "Enter your server port (Default: 28015)"
-    if ($ServerPort -eq [string]::empty) {
-        $ServerPort = "28015"
-    }
-    Write-Host "`n"
-    $RCONPort =  Read-Host "Enter your RCON port (Default: 28016)"
-    if ($RCONPort -eq [string]::empty) {
-        $RCONPort = "28016"
-    }
-    Write-Host "`n"
-    $QueryPort =  Read-Host "Enter your server query port (Default: 28017)"
-    if ($QueryPort -eq [string]::empty) {
-        $QueryPort = "28017"
-    }
-    Write-Host "`n"
+$ServerPort = Read-Number "Enter your server port (Default: 28015)" "28015"
+$RCONPort = Read-Number "Enter your RCON port (Default: 28016)" "28016"
+$QueryPort = Read-Number "Enter your server query port (Default: 28017)" "28017"
+do {
     Write-Host "Don't have any spaces in the identity name!"
-    $Identity = Read-Host "Enter your server identity (Default: RustServer)"
-    if ($Identity -eq [string]::empty) {
-        $Identity = "RustServer"
-    }
-    Write-Host "`n"
-    $Seed = Read-Host "Enter your map seed (Default: 1337)"
-    if ($Seed -eq [string]::empty) {
-        $Seed = "1337"
-    }
-    Write-Host "`n"
-    $WorldSize = Read-Host "Enter your world size (Default: 4500)"
-    if ($WorldSize -eq [string]::empty) {
-        $WorldSize = "4500"
-    }
-    Write-Host "`n"
-    $MaxPlayers = Read-Host "Enter the max players (Default: 150)"
-    if ($MaxPlayers -eq [string]::empty) {
-        $MaxPlayers = "150"
-    }
-    Write-Host "`n"
-    $Hostname = Read-Host "Enter your server's hostname (How it appears on the server browser)"
-    if ($Hostname -eq [string]::empty) {
-        $Hostname = "A Simple Rust Server"
-    }
-    Write-Host "`n"
-    $Description = Read-Host "Enter your server's description"
-    if ($Description -eq [string]::empty) {
-        $Description = "An unconfigured Rust server."
-    }
-    Write-Host "`n"
-    $RCONPW = Read-Host "Enter your RCON password (make it secure!)"
-    if ($RCONPW -eq [string]::empty) {
-        $RCONPW = "ChangeThisPlease"
-    }
-    Write-Host "`n"
-    $ServerURL = Read-Host "Enter your Server URL (Ex: Your Discord invite link. Can be blank if you don't have one)"
-    Write-Host "`n"
-    $HeaderImage = Read-Host "Enter your Server Header Image (Can be blank if you don't have one)"
-    $StartServer = "StartServer.bat"
-    # Creating Start File (Procedural Map)
-$StartProc = @"
+    $Identity = Read-Value "Enter your server identity (Default: RustServer)" "RustServer"
+} while ($Identity.Contains(" "))
+
+if ($CustomMap) {
+    $LevelURL = Read-Value "Enter your custom map URL (Must be a direct download link!)" $DefaultMapURL
+}
+else {
+    $Seed = Read-Number "Enter your map seed (Default: 1337)" "1337"
+    $WorldSize = Read-Number "Enter your world size (Default: 4500)" "4500"
+}
+
+$MaxPlayers = Read-Number "Enter the max players (Default: 150)" "150"
+$Hostname = Read-Value "Enter your server's hostname (How it appears on the server browser)" "A Simple Rust Server"
+$Description = Read-Value "Enter your server's description" "An unconfigured Rust server."
+$RCONPW = Read-Value "Enter your RCON password (make it secure!)" "ChangeThisPlease"
+$ServerURL = Read-Value "Enter your Server URL (Ex: Your Discord invite link. Can be blank if you don't have one)" ""
+Write-Host "Reminder: Your Header Image link MUST contain ONLY the picture, at 1024x512 size"
+$HeaderImage = Read-Value "Enter your Server Header Image (Can be blank if you don't have one)" ""
+
+#----------------------------------------------
+# StartServer.bat
+#----------------------------------------------
+
+$StartServer = @()
+$StartServer += @"
 @echo off
 :start
 RustDedicated.exe -batchmode ^
--logFile "$Identity-logs.txt" ^
+-logFile "${Identity}_logs.txt" ^
+"@
+if ($CustomMap) {
+    $StartServer += "-levelurl `"$LevelURL`" ^"
+}
+$StartServer += @"
 +server.queryport $QueryPort ^
 +server.port $ServerPort ^
+"@
+if (!$CustomMap) {
+    $StartServer += @"
 +server.level "Procedural Map" ^
 +server.seed $Seed ^
 +server.worldsize $WorldSize ^
+"@
+}
+$StartServer += @"
 +server.maxplayers $MaxPlayers ^
 +server.hostname "$Hostname" ^
 +server.description "$Description" ^
@@ -361,29 +447,22 @@ RustDedicated.exe -batchmode ^
 +server.url "$ServerURL" ^
 +server.identity "$Identity" ^
 +rcon.port $RCONPort ^
-+rcon.password $RCONPW ^
++rcon.password "$RCONPW" ^
 +rcon.web 1
 goto start
 "@
-    # Creating server.cfg (Procedural Map)
-    Set-Content $StartServer $StartProc
-    $CFGLocation = "$ForceInstall\server\$Identity\cfg"
-    if (!(Test-Path $CFGLocation)) {
-        New-Item $CFGLocation -ItemType Directory
-    }
-    $ServerCFG = "server.cfg"
-$ServerCFGContent = @"
-fps.limit "60"
-"@
-    # Creating Wipe File (Procedural Map)
-    Set-Location $CFGLocation
-    Set-Content $ServerCFG $ServerCFGContent
-    Set-Location $ForceInstall
-    $WipeServer = "WipeServer.bat"
-$WipeServerContent = @"
+
+Save-File "$ForceInstall\StartServer.bat" $StartServer
+
+#----------------------------------------------
+# WipeServer.bat
+#----------------------------------------------
+
+$WipeServer = @"
 @echo off
-:start
-REM WipeServer.bat by lilciv#2944
+REM WipeServer.bat by lilciv
+set "identity=$Identity"
+REM If you change your server identity, change the name on the line above to match.
 mode 110,20
 color 02
 echo This file will allow you to wipe your server. Be sure you want to continue.
@@ -391,41 +470,49 @@ echo.
 pause
 echo.
 choice /c yn /m "Do you want to wipe Blueprints?: "
-IF ERRORLEVEL 2 goto wipemap
-IF ERRORLEVEL 1 goto wipebp
+if errorlevel 2 goto wipemap
+if errorlevel 1 goto wipebp
 :wipebp
 echo.
-echo WARNING: THIS WILL WIPE YOUR SERVER'S MAP, PLAYER, AND BLUEPRINT DATA. BE SURE YOU WANT TO CONTINUE.
+echo WARNING: THIS WILL WIPE YOUR SERVER'S MAP, PLAYER, TEAM, CLAN, AND BLUEPRINT DATA. BE SURE YOU WANT TO CONTINUE.
 pause
 echo.
-cd /d server/$Identity
+cd /d "%~dp0server\%identity%" || goto wipefailed
 del *.sav
 del *.sav.*
 del *.map
-del *.db
-del *.db-journal
-del *.db-wal
+del *_occlusion_*.dat
+del *_oceanpatrol_*.dat
+del *.navmesh
+REM Delete every database except player.tokens, which holds the Rust+ pairings
+for %%F in (*.db *.db-*) do if /i not "%%~nF"=="player.tokens" del "%%F"
 goto finishbp
 :wipemap
 echo.
-echo WARNING: THIS WILL WIPE YOUR SERVER'S MAP AND PLAYER DATA. BE SURE YOU WANT TO CONTINUE.
+echo WARNING: THIS WILL WIPE YOUR SERVER'S MAP, PLAYER, TEAM, AND CLAN DATA. BE SURE YOU WANT TO CONTINUE.
 pause
 echo.
-cd /d server/$Identity
+cd /d "%~dp0server\%identity%" || goto wipefailed
 del *.sav
 del *.sav.*
 del *.map
+del *_occlusion_*.dat
+del *_oceanpatrol_*.dat
+del *.navmesh
 del player.deaths.*
 del player.identities.*
 del player.states.*
-del player.tokens.*
+del relationship.*
+del clans.*
 del sv.files.*
+del sv.ugc_moderation.*
+del nexus.*
 goto finishmap
 :finishbp
 echo.
 echo Server has been Map and BP Wiped!
 echo.
-echo Be sure to change your map seed in your startup batch file!
+echo $WipeNote
 echo Don't forget to delete any necessary plugin data!
 echo.
 pause
@@ -434,265 +521,60 @@ exit
 echo.
 echo Server has been Map Wiped!
 echo.
-echo Be sure to change your map seed in your startup batch file!
-echo Don't forget to delete any necessary plugin data!
-echo.
-pause
-"@
-    Set-Content $WipeServer $WipeServerContent
-    # Admin Check
-    Clear-Host
-    do {
-        Write-Host "`nDo you want to add yourself as an admin on the server now?"
-        Write-Host "`tY = Yes"
-        Write-Host "`tN = No"
-        
-        $Choice = Read-Host "`nEnter Y or N"
-        } until (($Choice -eq 'Y') -or ($Choice -eq 'N'))
-        switch ($Choice) {
-        'Y'{
-                Admin
-        }
-        'N'{
-                Finish
-        }
-    }
-}
-
-#----------------------------------------------
-
-# Start Custom
-function StartCustom {
-    $host.UI.RawUI.WindowTitle = "Creating Your Startup File (Custom Map)..."
-    Set-Location "$ForceInstall"
-    $ServerPort = Read-Host "Enter your server port (Default: 28015)"
-    if ($ServerPort -eq [string]::empty) {
-        $ServerPort = "28015"
-    }
-    Write-Host "`n"
-    $RCONPort =  Read-Host "Enter your RCON port (Default: 28016)"
-    if ($RCONPort -eq [string]::empty) {
-        $RCONPort = "28016"
-    }
-    Write-Host "`n"
-    $QueryPort =  Read-Host "Enter your server query port (Default: 28017)"
-    if ($QueryPort -eq [string]::empty) {
-        $QueryPort = "28017"
-    }
-    Write-Host "`n"
-    Write-Host "Don't have any spaces in the identity name!"
-    $Identity = Read-Host "Enter your server identity (Default: RustServer)"
-    if ($Identity -eq [string]::empty) {
-        $Identity = "RustServer"
-    }
-    Write-Host "`n"
-    $LevelURL = Read-Host "Enter your custom map URL (Must be a direct download link!)"
-    if ($LevelURL -eq [string]::empty) {
-        $LevelURL = "https://www.dropbox.com/s/ig1ds1m3q5hnflj/proc_install_1.0.map?dl=1"
-    }
-    Write-Host "`n"
-    $MaxPlayers = Read-Host "Enter the max players (Default: 150)"
-    if ($MaxPlayers -eq [string]::empty) {
-        $MaxPlayers = "150"
-    }
-    Write-Host "`n"
-    $Hostname = Read-Host "Enter your server's hostname (How it appears on the server browser)"
-    if ($Hostname -eq [string]::empty) {
-        $Hostname = "A Simple Rust Server"
-    }
-    Write-Host "`n"
-    $Description = Read-Host "Enter your server's description"
-    if ($Description -eq [string]::empty) {
-        $Description = "An unconfigured Rust server."
-    }
-    Write-Host "`n"
-    $RCONPW = Read-Host "Enter your RCON password (make it secure!)"
-    if ($RCONPW -eq [string]::empty) {
-        $RCONPW = "ChangeThisPlease"
-    }
-    Write-Host "`n"
-    $ServerURL = Read-Host "Enter your Server URL (Ex: Your Discord invite link. Can be blank if you don't have one)"
-    Write-Host "`n"
-    $HeaderImage = Read-Host "Enter your Server Header Image (Can be blank if you don't have one)"
-    # Creating Start File (Custom Map)
-    $StartServer = "StartServer.bat"
-$StartCustom = @"
-@echo off
-:start
-RustDedicated.exe -batchmode ^
--logFile "$Identity-logs.txt" ^
--levelurl "$LevelURL" ^
-+server.queryport $QueryPort ^
-+server.port $ServerPort ^
-+server.maxplayers $MaxPlayers ^
-+server.hostname "$Hostname" ^
-+server.description "$Description" ^
-+server.headerimage "$HeaderImage" ^
-+server.url "$ServerURL" ^
-+server.identity "$Identity" ^
-+rcon.port $RCONPort ^
-+rcon.password $RCONPW ^
-+rcon.web 1
-goto start
-"@
-    # Creating server.cfg (Custom Map)
-    Set-Content $StartServer $StartCustom
-    $CFGLocation = "$ForceInstall\server\$Identity\cfg"
-    if (!(Test-Path $CFGLocation)) {
-        New-Item $CFGLocation -ItemType Directory
-    }
-    $ServerCFG = "server.cfg"
-$ServerCFGContent = @"
-fps.limit "60"
-"@
-    # Creating Wipe File (Custom Map)
-    Set-Location $CFGLocation
-    Set-Content $ServerCFG $ServerCFGContent
-    Set-Location $ForceInstall
-    $WipeServer = "WipeServer.bat"
-$WipeServerContent = @"
-@echo off
-:start
-REM WipeServer.bat by lilciv#2944
-mode 110,20
-color 02
-echo This file will allow you to wipe your server. Be sure you want to continue.
-echo.
-pause
-echo.
-choice /c yn /m "Do you want to wipe Blueprints?: "
-IF ERRORLEVEL 2 goto wipemap
-IF ERRORLEVEL 1 goto wipebp
-:wipebp
-echo.
-echo WARNING: THIS WILL WIPE YOUR SERVER'S MAP, PLAYER, AND BLUEPRINT DATA. BE SURE YOU WANT TO CONTINUE.
-pause
-echo.
-cd /d server/$Identity
-del *.sav
-del *.sav.*
-del *.map
-del *.db
-del *.db-journal
-del *.db-wal
-goto finishbp
-:wipemap
-echo.
-echo WARNING: THIS WILL WIPE YOUR SERVER'S MAP AND PLAYER DATA. BE SURE YOU WANT TO CONTINUE.
-pause
-echo.
-cd /d server/$Identity
-del *.sav
-del *.sav.*
-del *.map
-del player.deaths.*
-del player.identities.*
-del player.states.*
-del player.tokens.*
-del sv.files.*
-goto finishmap
-:finishbp
-echo.
-echo Server has been Map and BP Wiped!
-echo.
-echo Be sure to check your custom map link in your startup batch file!
+echo $WipeNote
 echo Don't forget to delete any necessary plugin data!
 echo.
 pause
 exit
-:finishmap
+:wipefailed
 echo.
-echo Server has been Map Wiped!
-echo.
-echo Be sure to check your custom map link in your startup batch file!
-echo Don't forget to delete any necessary plugin data!
+echo ERROR: Could not open the server data folder. Nothing was wiped.
 echo.
 pause
 "@
-    Set-Content $WipeServer $WipeServerContent
-    # Admin Check
-    Clear-Host
-    do {
-        Write-Host "`nDo you want to add yourself as an admin on the server now?"
-        Write-Host "`tY = Yes"
-        Write-Host "`tN = No"
-        
-        $Choice = Read-Host "`nEnter Y or N"
-        } until (($Choice -eq 'Y') -or ($Choice -eq 'N'))
-        switch ($Choice) {
-        'Y'{
-                Admin
-        }
-        'N'{
-                Finish
-        }
-    }
-}
+
+Save-File "$ForceInstall\WipeServer.bat" $WipeServer
 
 #----------------------------------------------
+# server.cfg
+#----------------------------------------------
 
+$CFGLocation = "$ForceInstall\server\$Identity\cfg"
+if (!(Test-Path -LiteralPath $CFGLocation)) {
+    New-Item -Path $CFGLocation -ItemType Directory | Out-Null
+}
+Save-File "$CFGLocation\server.cfg" 'fps.limit "60"'
+
+#----------------------------------------------
 # Admin
-function Admin {
-    Clear-Host
+#----------------------------------------------
+
+Clear-Host
+$AddAdmin = Read-YesNo "Do you want to add yourself as an admin on the server now?"
+Clear-Host
+
+if ($AddAdmin) {
     Write-Host "If you do not know your SteamID, please go here: https://www.businessinsider.com/how-to-find-steam-id"
-    Write-Host "`n"
-    Write-Host "Admin and Moderator users are stored in the users.cfg file located here: $ForceInstall\server\$Identity\cfg"
-    Write-Host "`n"
-    # This is not a valid SteamID, don't worry!
-    $SteamID = Read-Host "Enter your Steam64 ID"
-    if ($SteamID -eq [string]::empty) {
-        $SteamID = "12345678901234567"
-    }
-    Set-Location $CFGLocation
-    $UsersCFG = "users.cfg"
-$UsersCFGContent = @"
-ownerid $SteamID "unknown" "no reason"
-"@
-    Set-Content $UsersCFG $UsersCFGContent
-    Finish
-}
-
-#----------------------------------------------
-
-# Finish
-function Finish {
+    Write-Host ""
+    Write-Host "Admin and Moderator users are stored in the users.cfg file located here: $CFGLocation"
+    Write-Host ""
+    # The default is not a valid SteamID, don't worry!
+    $SteamID = Read-Number "Enter your Steam64 ID" "12345678901234567"
+    Save-File "$CFGLocation\users.cfg" "ownerid $SteamID `"unknown`" `"no reason`""
     Clear-Host
-    Write-Host "All finished! You will see these three batch files in $ForceInstall"
-    Write-Host "`n"
-    Write-Host "StartServer.bat is to launch your server."
-    Write-Host "UpdateServer.bat is to update your server (and Oxide if it was installed) come force wipe."
-    Write-Host "WipeServer.bat is to wipe your server. You will be given the choice of just a map or a full blueprint wipe."
-    Write-Host "`n"
-    do {
-        Write-Host "`nDo you want to run your new server now?"
-        Write-Host "`tY = Yes"
-        Write-Host "`tN = No"
-        
-        $Choice = Read-Host "`nEnter Y or N"
-        } until (($Choice -eq 'Y') -or ($Choice -eq 'N'))
-        switch ($Choice) {
-        'Y'{
-                ServerStart
-        }
-        'N'{
-                Exit
-        }
-    }
 }
 
 #----------------------------------------------
+# Finish
+#----------------------------------------------
 
-# Server Start
-function ServerStart {
-    Set-Location $ForceInstall
+Write-Host "All finished! You will see three batch files in ${ForceInstall}:"
+Write-Host ""
+Write-Host "StartServer.bat is to launch your server."
+Write-Host "UpdateServer.bat is to update your server (and Oxide or Carbon if installed) come force wipe."
+Write-Host "WipeServer.bat is to wipe your server. You will be given the choice of just a map or a full blueprint wipe."
+Write-Host ""
+if (Read-YesNo "Do you want to run your new server now?") {
+    Set-Location -LiteralPath $ForceInstall
     Start-Process StartServer.bat
 }
-
-#----------------------------------------------
-
-# Main Function
-function Main {
-    SteamCMD
-}
-
-Main
